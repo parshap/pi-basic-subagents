@@ -20,7 +20,8 @@ setKeybindings(new KeybindingsManager({ "app.tools.expand": { defaultKeys: "ctrl
 // Plain text, so assertions read the layout, not the colors.
 const theme = { fg: (_: string, t: string) => t, bg: (_: string, t: string) => t, bold: (t: string) => t } as any;
 const ctx = (over: object = {}) => ({ expanded: false, ...over }) as any;
-const draw = (c: { render(w: number): string[] } | undefined, width = 80) => c!.render(width).map((l) => l.trimEnd());
+const draw = (c: { render(w: number): readonly string[] } | undefined, width = 80) =>
+	c!.render(width).map((l) => l.trimEnd());
 
 const run = { id: "sa-1a2b", description: "Audit auth", status: "running" as const };
 
