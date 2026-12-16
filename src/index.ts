@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { StringEnum } from "@earendil-works/pi-ai";
 import {
 	type BoundaryState,
 	type ExtensionAPI,
@@ -26,7 +25,10 @@ import {
 	truncationNote,
 } from "./prompts.ts";
 import { messageRenderers, type Report, renderReportMessage, startRenderers, stopRenderers, Widget } from "./render.ts";
-import { Run, type RunRecord, type RunView, STATUSES } from "./run.ts";
+import { Run, type RunRecord, type RunView, STATUSES, type Status } from "./run.ts";
+
+/** A string enum as `{ type, enum }`, as pi-ai's `StringEnum` builds it, typed for TypeBox. */
+const statusSchema = Type.Unsafe<Status>({ type: "string", enum: [...STATUSES] });
 
 // Session entries, outside the model's context: a run's record at start, then patches with its status changes.
 const ENTRY = "basic-subagent";
@@ -35,7 +37,7 @@ const ENTRY = "basic-subagent";
 const reportSchema = Type.Object({
 	id: Type.String(),
 	description: Type.String(),
-	status: StringEnum(STATUSES),
+	status: statusSchema,
 	result: Type.Optional(Type.String()),
 	session_path: Type.Optional(Type.String()),
 });
@@ -487,7 +489,7 @@ export default function basicSubagents(pi: ExtensionAPI) {
 			// Changes a run's state, so it's ordered with the other calls in its message (see subagent_message).
 			executionMode: "sequential",
 			parameters: Type.Object({ id: Type.String() }),
-			outputSchema: Type.Object({ id: Type.String(), status: StringEnum(STATUSES) }),
+			outputSchema: Type.Object({ id: Type.String(), status: statusSchema }),
 			async execute(_toolCallId, params) {
 				const run = getRun(params.id);
 				await run.stop();
