@@ -33,7 +33,6 @@
 		"test": "node --test 'test/*.test.ts'"
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-ai": "*",
 		"@earendil-works/pi-coding-agent": ">=1.2.0",
 		"@earendil-works/pi-tui": "*",
 		"typebox": "*"
