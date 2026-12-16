@@ -39,7 +39,7 @@ Live Run lines for running and recently finished subagents, above the editor, in
 ● sa-3c4d Map callers · opus-4-1:high · 132.3k ctx · 1m12s · bash 12s npm test --watch
 ```
 
-- **Finished rows stay until the parent ends a turn that has their reports** (the wake, or one whose script got them), so a batch shows its progress and clears once the parent has dealt with it. A stopped subagent leaves at once: whoever stopped it already knows.
+- **Finished rows stay until the parent ends a turn that has their reports** (one they arrived in, or one whose script got them), so a batch shows its progress and clears once the parent has dealt with it. A stopped subagent leaves at once: whoever stopped it already knows.
 - **At most 5 lines.** With more than 5, it shows 4 rows in start order, preferring running subagents over finished ones, then a line counting the rest by status: a `muted` `+N more`, then each status's glyph and `muted` count and name (`+16 more · ● 15 running · ✗ 1 failed`). It stays short, so a failure isn't cut off at usual widths.
 - **The model's short name**: omit everything through the last `/`, a leading `claude-`, and a trailing `-latest` or date snapshot (`-YYYYMMDD` or `-YYYY-MM-DD`), keeping the `:thinking` suffix.
 - **The current tool's arguments** follow its name: the first line of each string argument, `path` first, up to 50 characters. Control characters show escaped (`\x1b`), so arguments can't drive the terminal. With parallel calls, it's the latest one still running.

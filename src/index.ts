@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import {
+	type BoundaryState,
 	type ExtensionAPI,
 	type ExtensionContext,
 	getAgentDir,
@@ -23,7 +24,7 @@ import {
 	results,
 	STOPPED,
 	truncationNote,
-	wakePrompt,
+	WAKE_PROMPT,
 } from "./prompts.ts";
 import { messageRenderers, type Report, renderReportMessage, startRenderers, stopRenderers, Widget } from "./render.ts";
 import { Run, type RunRecord, type RunView, STATUSES } from "./run.ts";
@@ -120,22 +121,55 @@ export default function basicSubagents(pi: ExtensionAPI) {
 	const widget = new Widget(() => [...runs.values()].filter((r) => r.status === "running" || lingering.has(r.id)));
 	pi.registerMessageRenderer("subagent-report", renderReportMessage);
 
-	/** Record that these reports reached the parent, so a reopened session doesn't send them again. */
+	/** Entry data recording that these reports reached the parent, so a reopened session doesn't send them again. */
+	const deliveryRecords = (reports: Report[]) =>
+		reports.flatMap((r) => (keys.has(r) ? [{ id: r.id, delivered: keys.get(r)! }] : []));
+
 	function delivered(reports: Report[]) {
-		for (const r of reports) {
-			const key = keys.get(r);
-			if (key) pi.appendEntry(ENTRY, { id: r.id, delivered: key });
-		}
+		for (const data of deliveryRecords(reports)) pi.appendEntry(ENTRY, data);
+	}
+
+	function reportMessage(reports: Report[]) {
+		const content = notification(
+			reports,
+			running().map((r) => r.id),
+		);
+		return { customType: "subagent-report", content, display: true, details: { reports } };
 	}
 
 	/** Empty the outbox into one custom message. */
 	function takeReports() {
 		const reports = outbox.splice(0);
 		delivered(reports);
-		return { customType: "subagent-report", content: notification(reports), display: true, details: { reports } };
+		return reportMessage(reports);
 	}
 
-	/** Hand every undelivered report to the idle parent and wake it; a busy parent gets them when it settles. */
+	/** Reports last proposed at a boundary, which another extension can drop before pi commits it. */
+	let proposed: Report[] = [];
+
+	/** Empty the outbox into a boundary's entries, recording delivery in the same commit. */
+	function proposeReports(event: BoundaryState) {
+		reclaim();
+		if (outbox.length === 0) return;
+		proposed = outbox.splice(0);
+		const records = deliveryRecords(proposed).map((data) => ({ type: "custom" as const, customType: ENTRY, data }));
+		const message = { type: "custom_message" as const, ...reportMessage(proposed) };
+		return { entries: [...event.entries, message, ...records], continue: true };
+	}
+
+	/** Requeue proposed reports whose delivery pi didn't commit. Every boundary report has a key. */
+	function reclaim() {
+		if (proposed.length === 0 || !session) return;
+		const committed = new Set<string>();
+		for (const e of session.sessionManager.getEntries()) {
+			const key = e.type === "custom" && e.customType === ENTRY && (e.data as { delivered?: string }).delivered;
+			if (key) committed.add(key);
+		}
+		outbox.unshift(...proposed.filter((r) => !committed.has(keys.get(r)!)));
+		proposed = [];
+	}
+
+	/** Hand every undelivered report to the idle parent and wake it; a busy parent gets them at its next `turn_end`. */
 	function deliver(wake = true) {
 		if (!session?.isIdle() || outbox.length === 0) return;
 		try {
@@ -144,7 +178,7 @@ export default function basicSubagents(pi: ExtensionAPI) {
 			if (!wake) return;
 			// A user prompt, not sendMessage's triggerTurn, which skips before_agent_start and with it other
 			// extensions' prompt sections. Steer queues it if another prompt starts the run first.
-			pi.sendUserMessage(wakePrompt(running().map((r) => r.id)), { deliverAs: "steer" });
+			pi.sendUserMessage(WAKE_PROMPT, { deliverAs: "steer" });
 		} catch (err) {
 			session.ui.notify(`pi-basic-subagents: couldn't deliver reports: ${err}`, "error");
 		}
@@ -237,7 +271,13 @@ export default function basicSubagents(pi: ExtensionAPI) {
 		return run;
 	}
 
+	// A busy parent reads reports between its steps, as in Claude Code and Codex, so it never has to wait for them.
+	// After a final answer, continuing beats a wake: no prompt the user didn't type. A failed step leaves them queued.
+	pi.on("turn_end", (event) => (event.outcome === "completed" ? proposeReports(event) : undefined));
+	pi.on("turn_start", reclaim);
+
 	pi.on("agent_settled", (event) => {
+		reclaim();
 		delivered(taken.splice(0));
 		// Reports still in the outbox are delivered below; their rows stay through the turn that reads them.
 		for (const id of lingering) if (!outbox.some((r) => r.id === id)) lingering.delete(id);
@@ -257,8 +297,7 @@ export default function basicSubagents(pi: ExtensionAPI) {
 		const exitsWhenDone = depth > 0 || ctx.mode === "print" || ctx.mode === "json";
 		if (!exitsWhenDone || event.outcome !== "completed") return;
 		await Promise.all(running().map((r) => r.done));
-		if (outbox.length === 0) return;
-		return { entries: [...event.entries, { type: "custom_message", ...takeReports() }], continue: true };
+		return proposeReports(event);
 	});
 
 	pi.on("session_start", (_event, ctx) => {
@@ -433,7 +472,7 @@ export default function basicSubagents(pi: ExtensionAPI) {
 			outputSchema: Type.Object({ id: Type.String(), resumed: Type.Boolean() }),
 			async execute(_toolCallId, params, signal) {
 				const { run, how } = await sendTo(params.id, params.message, signal);
-				// Reports wait for the model's turn to end, so it may not know the run had finished.
+				// Reports reach the model only between its steps, so it may not know the run had finished.
 				const resumed = how === "resume";
 				const before = resumed ? outbox.findLast((r) => r.id === run.id) : undefined;
 				return {

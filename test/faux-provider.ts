@@ -18,8 +18,8 @@ const text = (content: unknown): string =>
 
 /**
  * The parent awaits a subagent in a codemode script, which also starts and stops one in the background,
- * then starts another directly and ends its turn, then
- * repeats both reports once the second wakes it. A subagent answers its brief.
+ * then starts another directly and ends its turn. Once it has that report, it starts a third and keeps
+ * working until that report arrives between its steps, then repeats all three. A subagent answers its brief.
  */
 function respond(context: TranscriptContext): AssistantMessage {
 	const messages = context.messages as { role: string; content: unknown }[];
@@ -28,7 +28,10 @@ function respond(context: TranscriptContext): AssistantMessage {
 		return fauxAssistantMessage(`pong: ${brief}`);
 	}
 	const results = messages.filter((m) => m.role === "toolResult");
+	const notes = messages.filter((m) => text(m.content).startsWith("<subagent_notification>"));
 	const start = { description: "echo" };
+	const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+		fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
 	if (results.length === 0) {
 		const code = [
 			`const r = await tools.subagent_start_and_wait(${JSON.stringify({ ...start, prompt: "scripted" })});`,
@@ -36,15 +39,19 @@ function respond(context: TranscriptContext): AssistantMessage {
 			"const { status } = await tools.subagent_stop({ id });",
 			'return r.result + " " + status;',
 		].join("\n");
-		return fauxAssistantMessage(fauxToolCall("codemode", { code }), { stopReason: "toolUse" });
+		return call("codemode", { code });
 	}
-	if (results.length === 1) {
-		return fauxAssistantMessage(fauxToolCall("subagent_start", { ...start, prompt: "direct" }), {
-			stopReason: "toolUse",
-		});
+	if (results.length === 1) return call("subagent_start", { ...start, prompt: "direct" });
+	if (notes.length === 0) return fauxAssistantMessage("started");
+	if (notes.length === 1) {
+		if (results.length === 2) return call("subagent_start", { ...start, prompt: "mid-turn" });
+		if (results.length > 50) return fauxAssistantMessage("no report mid-turn");
+		return call("bash", { command: "sleep 0.2" }); // Other work.
 	}
-	if (!text(messages.at(-1)?.content).startsWith("Subagent reports arrived")) return fauxAssistantMessage("started");
-	return fauxAssistantMessage(`parent saw: ${text(results[0].content)} | ${text(messages.at(-2)?.content)}`);
+	const before = messages[messages.indexOf(notes[1]) - 1];
+	return fauxAssistantMessage(
+		`parent saw: ${text(results[0].content)} | ${text(notes[0].content)} | after ${before.role}: ${text(notes[1].content)}`,
+	);
 }
 
 export default function (pi: ExtensionAPI) {

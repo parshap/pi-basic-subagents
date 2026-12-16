@@ -6,7 +6,7 @@ What pi-basic-subagents does: the behavior contract. How it's drawn is in [ux.md
 
 The design principles are in the [README](../README.md#design). Beyond those:
 
-- The model's tools never block, so it stays free to talk to the user; reports wake it. Their results say a report starts a new turn after the model ends its own, since it can't arrive sooner: a model that sleeps to wait only delays it. Scripts call the same tools, and wait only through `subagent_start_and_wait`, as Claude Code's workflow scripts use `agent()`. Why: [research memo](research/2026-10-20-subagent-waiting.md).
+- The model's tools never block, so it stays free to talk to the user. Reports reach it on their own, between its tool calls or by waking it, as in Claude Code and Codex, so it never needs to wait or poll for one; the tools' results say so. Scripts call the same tools, and wait only through `subagent_start_and_wait`, as Claude Code's workflow scripts use `agent()`. Why: research memos on [waiting](research/2026-10-20-subagent-waiting.md) and [delivery mid-turn](research/2026-12-16-mid-turn-reports.md).
 - Subagents have no types: each gets the same role prompt, and specialization comes from the parent's prompt and skills. Claude Code's types limit tools; here a type could only be an instruction, which the parent's prompt already carries.
 - Not included: chains or workflow definitions (codemode scripts cover them), custom agent files, per-subagent tool restrictions, worktree isolation, or a channel for a subagent to ask its parent questions.
 
@@ -16,7 +16,7 @@ The design principles are in the [README](../README.md#design). Beyond those:
 |---|---|---|---|
 | `subagent_start` | the model and scripts | `prompt`, `description`, `model?` | as soon as the child is running: `{ id }` |
 | `subagent_message` | the model and scripts | `id`, `message` | once the child accepts it, saying whether it resumed it: `{ id, resumed }` |
-| `subagent_stop` | the model and scripts | `id` | its status: stopped (adding that `subagent_message` resumes it), or how it had already finished (adding that its report will start a new turn, if it hasn't yet): `{ id, status }` |
+| `subagent_stop` | the model and scripts | `id` | its status: stopped (adding that `subagent_message` resumes it), or how it had already finished (adding how its report arrives, if it hasn't yet): `{ id, status }` |
 | `subagent_start_and_wait` | scripts | as `subagent_start` | once it finishes: the report, `{ id, description, status, result?, session_path? }`; a failed run's `result` is its error |
 
 Scripts get the structured results shown; the model reads them as text. In pi's terms, the model's tools are `direct` and `subagent_start_and_wait` is `codemode`, so the model can't call it and block. As in Claude Code's workflow scripts, a script waits only on subagents it starts: waiting on a resumed or running one would be a wait tool again, one line away. With codemode's `only` mode, the model reaches every tool through scripts.
@@ -31,7 +31,10 @@ Scripts get the structured results shown; the model reads them as text. In pi's 
 
 ## 3. Reports
 
-When a run finishes, its full report is saved to a file next to its transcript (`<id>-<key>.md`) and waits until the parent is idle. Then pending reports are appended as one `<subagent_notification>` custom message, and a short user prompt wakes the parent, naming any subagents still running: a partial batch is when models tend to wait for the rest. The wake is a prompt rather than `triggerTurn` so it goes through pi's normal prompt path (`before_agent_start`); if pi rejects it, the reports are already in the session. A turn the user ended with Esc gets no wake: the reports wait in the conversation. Open problem: [the wake shows up as something the user typed](issues/wake-prompt-is-a-user-message.md).
+When a run finishes, its full report is saved to a file next to its transcript (`<id>-<key>.md`) and queued. Queued reports are appended as one `<subagent_notification>` custom message, naming any subagents still running: a partial batch is when models tend to wait for the rest. They're appended at the first of:
+
+- **The end of a parent step**, after its tool calls, so a busy parent reads them before its next model request, as Claude Code folds task notifications into a running turn. A step that ended the turn continues it for one more request. A step that was aborted or failed leaves them queued.
+- **The parent going idle.** A short, fixed user prompt then wakes it. The wake is a prompt rather than `triggerTurn` so it goes through pi's normal prompt path (`before_agent_start`); if pi rejects it, the reports are already in the session. A turn the user ended with Esc gets no wake: the reports wait in the conversation. Open problem: [the wake shows up as something the user typed](issues/wake-prompt-is-a-user-message.md).
 
 - **What the model reads.** A report is its status line, then its result. A failed run's result is only its error, never partial output, followed by `subagent_message resumes it.`: the subagent keeps its context, so the model can ask it for what it has. A report leaves out the UI's metrics and the transcript path: the JSONL would flood the parent's context, and the report's file covers reading more. The UI still links the transcript.
 - **Missed reports.** On reopen there may be many, so each is just its status line and `Report: <file> (N lines)`, in the UI too. It has no failure reason: the file has it.

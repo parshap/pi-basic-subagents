@@ -10,7 +10,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const piPackage = path.join(root, "node_modules/@earendil-works/pi-coding-agent");
 const piCli = path.join(piPackage, JSON.parse(fs.readFileSync(path.join(piPackage, "package.json"), "utf8")).bin.pi);
 
-test("a real pi gets reports from real pi children: awaited in a script, and by wake", {
+test("a real pi gets reports from real pi children: awaited in a script, by wake, and between steps", {
 	timeout: 120_000,
 }, async () => {
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-basic-subagents-"));
@@ -57,7 +57,7 @@ test("a real pi gets reports from real pi children: awaited in a script, and by 
 		const final = assistantTexts.at(-1) ?? "";
 		assert.match(
 			final,
-			/^parent saw: Script completed[\s\S]*\npong: scripted stopped \| <subagent_notification>[\s\S]*completed[\s\S]*pong: direct/,
+			/^parent saw: Script completed[\s\S]*\npong: scripted stopped \| <subagent_notification>[\s\S]*completed[\s\S]*pong: direct[\s\S]* \| after toolResult: <subagent_notification>[\s\S]*pong: mid-turn/,
 		);
 	} finally {
 		pi.stdin.end();

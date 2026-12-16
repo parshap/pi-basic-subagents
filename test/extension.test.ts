@@ -98,7 +98,10 @@ test("a direct start returns at once, telling the model not to wait", async () =
 	const { callText } = load(0);
 	const start = { prompt: "slow", description: "d" };
 	const text = await callText("subagent_start", start);
-	assert.match(text, /^Started sa-\w+\. Its report starts a new turn after you end yours\.$/);
+	assert.equal(
+		text.replace(/sa-\w+/, "ID"),
+		"Started ID. Its report arrives on its own, between your steps or as a new turn. Don't sleep or poll for it; if waiting is all that's left, end your turn.",
+	);
 	const id = text.split(" ")[1].slice(0, -1);
 	assert.equal(await callText("subagent_stop", { id }), `${id}: stopped. subagent_message resumes it.`);
 });
@@ -125,6 +128,7 @@ test("a script's start_and_wait resolves with the report, which isn't also sent 
 	const r = await script("subagent_start_and_wait", { prompt: "hello", description: "d" });
 	assert.equal(r.status, "completed");
 	assert.equal(r.result, "hello");
+	assert.equal(handlers.turn_end({ outcome: "completed", entries: [] }), undefined);
 	setIdle(true);
 	handlers.agent_settled({ aborted: false });
 	await new Promise((resolve) => setTimeout(resolve, 50));
@@ -157,7 +161,48 @@ test("cancelling a script's call stops the subagent it started, so no report arr
 	assert.deepEqual(messages, []);
 });
 
-test("a report that settles while the parent is busy wakes it once idle", async () => {
+test("a busy parent gets reports at the end of its step, which continues the turn instead of a wake", async () => {
+	const entries: any[] = [];
+	const { call, handlers, messages, setIdle } = load(0, {}, entries);
+	await call("subagent_start", { prompt: "hello", description: "d" });
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	const other = { type: "custom", customType: "other-extension" };
+	assert.equal(handlers.turn_end({ outcome: "aborted", entries: [other] }), undefined); // Esc: left queued.
+	const step = handlers.turn_end({ outcome: "completed", entries: [other] });
+	assert.deepEqual(
+		step.entries.map((e: any) => e.customType),
+		["other-extension", "subagent-report", "basic-subagent"], // Delivery is recorded in the same commit.
+	);
+	assert.match(
+		step.entries[1].content,
+		/^<subagent_notification>\n.*completed[\s\S]*\nhello\n<\/subagent_notification>$/,
+	);
+	assert.equal(step.continue, true);
+	entries.push(...step.entries); // pi commits it.
+	handlers.turn_start();
+	assert.equal(handlers.turn_end({ outcome: "completed", entries: [] }), undefined);
+	setIdle(true);
+	handlers.agent_settled({ aborted: false });
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	assert.deepEqual(messages, []);
+});
+
+test("reports in a step's entries that pi didn't commit are offered again", async () => {
+	const entries: any[] = [];
+	const { call, handlers, messages, setIdle } = load(0, {}, entries);
+	await call("subagent_start", { prompt: "hello", description: "d" });
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	assert.ok(handlers.turn_end({ outcome: "completed", entries: [] })); // Another extension drops it.
+	handlers.turn_start();
+	const again = handlers.turn_end({ outcome: "completed", entries: [] });
+	assert.match(again.entries[0].content, /\nhello\n/);
+	setIdle(true);
+	handlers.agent_settled({ aborted: false }); // Dropped again: delivered with a wake.
+	assert.match(messages[0], /\nhello\n/);
+	assert.equal(messages.length, 2);
+});
+
+test("a report that settles after the parent's last step wakes it once idle", async () => {
 	const { call, handlers, messages, setIdle } = load(0);
 	await call("subagent_start", { prompt: "hello", description: "d" });
 	await new Promise((resolve) => setTimeout(resolve, 300));
@@ -180,7 +225,7 @@ test("after Esc, reports join the conversation without waking the parent", async
 	assert.match(messages[0], /^<subagent_notification>/);
 });
 
-test("a wake names the subagents still running", async () => {
+test("a notification names the subagents still running", async () => {
 	const { call, handlers, messages, setIdle } = load(0);
 	const start = { description: "d" };
 	const { id: slow } = await call("subagent_start", { ...start, prompt: "slow" });
@@ -188,10 +233,8 @@ test("a wake names the subagents still running", async () => {
 	await new Promise((resolve) => setTimeout(resolve, 300));
 	setIdle(true);
 	handlers.agent_settled({ aborted: false });
-	assert.match(
-		messages[1],
-		new RegExp(`Still running: ${slow}; their reports start new turns after you end yours\\.$`),
-	);
+	assert.match(messages[0], new RegExp(`\n---\n\nStill running: ${slow}\\.\n</subagent_notification>$`));
+	assert.equal(messages[1], "Subagent reports arrived above. Continue the task they belong to, or report to the user.");
 	await call("subagent_stop", { id: slow });
 });
 
@@ -259,17 +302,20 @@ test("a fork doesn't take over its original's subagents", async () => {
 	await assert.rejects(fork.call("subagent_message", { id, message: "more" }), /Unknown subagent id/);
 });
 
-test("stopping or messaging a finished run whose report hasn't arrived says it will wake the parent", async () => {
+test("stopping or messaging a finished run whose report hasn't arrived says how it arrives", async () => {
 	const { callText, handlers, setIdle } = load(0);
 	const text = await callText("subagent_start", { prompt: "hello", description: "d" });
 	const id = text.split(" ")[1].slice(0, -1);
 	await new Promise((resolve) => setTimeout(resolve, 300));
 	assert.equal(
 		await callText("subagent_stop", { id }),
-		`${id}: completed. Its report starts a new turn after you end yours.`,
+		`${id}: completed. Its report arrives on its own, between your steps or as a new turn.`,
 	);
 	const resumed = await callText("subagent_message", { id, message: "again" });
-	assert.equal(resumed, `Resumed ${id}, which had completed. Both reports start new turns after you end yours.`);
+	assert.equal(
+		resumed,
+		`Resumed ${id}, which had completed. Each report arrives on its own, between your steps or as a new turn. Don't sleep or poll for it; if waiting is all that's left, end your turn.`,
+	);
 	await new Promise((resolve) => setTimeout(resolve, 300));
 	setIdle(true);
 	handlers.agent_settled({ aborted: false });
@@ -362,17 +408,19 @@ test("a resume that fails to start fails the message, and its report isn't sent 
 });
 
 test("a subagent about to finish waits for its own subagents, then continues with their reports", async () => {
-	const { call, handlers } = load(1, { basicSubagents: { maxDepth: 2 } });
+	const entries: any[] = [];
+	const { call, handlers } = load(1, { basicSubagents: { maxDepth: 2 } }, entries);
 	await call("subagent_start", { prompt: "hello", description: "d" });
 	const other = { type: "custom", customType: "other-extension" };
 	const settle = () => handlers.agent_before_settle({ outcome: "completed", entries: [other] }, {});
 	const first = await settle();
 	assert.deepEqual(
 		first.entries.map((e: any) => e.customType),
-		["other-extension", "subagent-report"],
+		["other-extension", "subagent-report", "basic-subagent"],
 	);
 	assert.match(first.entries[1].content, /\nhello\n/);
 	assert.equal(first.continue, true);
+	entries.push(...first.entries); // pi commits it.
 	assert.equal(await settle(), undefined);
 });
 

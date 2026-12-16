@@ -4,13 +4,18 @@
 import type { Report } from "./render.ts";
 import type { Status } from "./run.ts";
 
+/** How every report reaches the model, said wherever it decides what's next. */
+const ARRIVES = "on its own, between your steps or as a new turn";
+/** Holding a report back would only prompt a model to wait for it some other way, such as polling a file. */
+const NO_WAIT = "Don't sleep or poll for it; if waiting is all that's left, end your turn.";
+
 // Tools and parameters.
 
 export const descriptions = {
 	start: (maxConcurrent: number) =>
 		[
 			"Start a subagent: a fresh pi session with your tools, skills, and project context, but not this conversation.",
-			`It returns at once; its report starts a new turn after you end yours. At most ${maxConcurrent} run at once.`,
+			`It returns at once, and its report arrives on its own when it finishes. At most ${maxConcurrent} run at once.`,
 		].join(" "),
 	startAndWait:
 		"Like subagent_start, but resolves with its report. A subagent still running when the script ends is stopped. The user can't talk to you until the script ends, so use it only when the script needs the report; otherwise use subagent_start.",
@@ -25,21 +30,18 @@ export const descriptions = {
 // Tool results and errors. Each says what happens next, so the model doesn't wait to find out.
 
 export const results = {
-	// Right where the model decides what's next; a description alone doesn't stop the reflexive wait. Saying the
-	// report can't arrive before the turn ends is what stops models from sleeping to wait for it.
-	started: (id: string) => `Started ${id}. Its report starts a new turn after you end yours.`,
+	// Right where the model decides what's next; a description alone doesn't stop the reflexive wait.
+	started: (id: string) => `Started ${id}. Its report arrives ${ARRIVES}. ${NO_WAIT}`,
 	/** `finished` is the status of a report the model hasn't had yet: it may not know the run had finished. */
 	sent: (id: string, resumed: boolean, finished?: Status) => {
-		if (finished) return `Resumed ${id}, which had ${finished}. Both reports start new turns after you end yours.`;
-		return `${resumed ? "Resumed" : "Sent to"} ${id}. Its report starts a new turn after you end yours.`;
+		const head = finished
+			? `Resumed ${id}, which had ${finished}. Each report`
+			: `${resumed ? "Resumed" : "Sent to"} ${id}. Its report`;
+		return `${head} arrives ${ARRIVES}. ${NO_WAIT}`;
 	},
 	stop: (id: string, status: Status, queued: boolean) => {
 		const tail =
-			status === "stopped"
-				? ". subagent_message resumes it."
-				: queued
-					? ". Its report starts a new turn after you end yours."
-					: ".";
+			status === "stopped" ? ". subagent_message resumes it." : queued ? `. Its report arrives ${ARRIVES}.` : ".";
 		return `${id}: ${status}${tail}`;
 	},
 };
@@ -67,17 +69,15 @@ export function formatReport(r: Report): string {
 	return r.status === "failed" ? `${text}\n\nsubagent_message resumes it.` : text;
 }
 
-export const notification = (reports: Report[]) =>
-	`<subagent_notification>\n${reports.map(formatReport).join("\n\n---\n\n")}\n</subagent_notification>`;
+export function notification(reports: Report[], running: string[]): string {
+	const parts = reports.map(formatReport);
+	// Said outright: only some of a batch's reports is when a model reaches for a wait.
+	if (running.length) parts.push(`Still running: ${running.join(", ")}.`);
+	return `<subagent_notification>\n${parts.join("\n\n---\n\n")}\n</subagent_notification>`;
+}
 
 /** The prompt that wakes an idle parent for reports. */
-export function wakePrompt(running: string[]): string {
-	const text = "Subagent reports arrived above. Continue the task they belong to, or report to the user.";
-	// Said outright: a wake with only some of a batch's reports is when a model reaches for a wait.
-	return running.length
-		? `${text} Still running: ${running.join(", ")}; their reports start new turns after you end yours.`
-		: text;
-}
+export const WAKE_PROMPT = "Subagent reports arrived above. Continue the task they belong to, or report to the user.";
 
 /** Appended to a truncated result; `file` holds the full report, when it could be written. */
 export function truncationNote(shown: number, total: number, file: string | undefined): string {
