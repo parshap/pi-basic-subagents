@@ -24,7 +24,6 @@ import {
 	results,
 	STOPPED,
 	truncationNote,
-	WAKE_PROMPT,
 } from "./prompts.ts";
 import { messageRenderers, type Report, renderReportMessage, startRenderers, stopRenderers, Widget } from "./render.ts";
 import { Run, type RunRecord, type RunView, STATUSES } from "./run.ts";
@@ -169,16 +168,13 @@ export default function basicSubagents(pi: ExtensionAPI) {
 		proposed = [];
 	}
 
-	/** Hand every undelivered report to the idle parent and wake it; a busy parent gets them at its next `turn_end`. */
+	/** Hand every undelivered report to the idle parent, starting its turn; a busy parent gets them at its next `turn_end`. */
 	function deliver(wake = true) {
 		if (!session?.isIdle() || outbox.length === 0) return;
 		try {
-			// Append the reports before waking, so a wake pi rejects loses only the turn, not the reports.
-			pi.sendMessage(takeReports(), { triggerTurn: false });
-			if (!wake) return;
-			// A user prompt, not sendMessage's triggerTurn, which skips before_agent_start and with it other
-			// extensions' prompt sections. Steer queues it if another prompt starts the run first.
-			pi.sendUserMessage(WAKE_PROMPT, { deliverAs: "steer" });
+			// The notification starts the run, as Claude Code's do, with before_agent_start (pi >= 1.2). Steer
+			// queues it if another prompt starts the run first.
+			pi.sendMessage(takeReports(), { triggerTurn: wake });
 		} catch (err) {
 			session.ui.notify(`pi-basic-subagents: couldn't deliver reports: ${err}`, "error");
 		}

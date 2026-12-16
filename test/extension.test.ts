@@ -24,6 +24,8 @@ function load(
 	const tools = new Map<string, any>();
 	const handlers: Record<string, (...args: any[]) => any> = {};
 	const messages: string[] = [];
+	/** Whether each message started a turn. */
+	const wakes: boolean[] = [];
 	let idle = false;
 	basicSubagents({
 		on: (name: string, fn: (...args: any[]) => any) => (handlers[name] = fn),
@@ -31,8 +33,10 @@ function load(
 		registerMessageRenderer() {},
 		getSettings: () => settings,
 		getThinkingLevel: () => "off",
-		sendMessage: (message: { content: string }) => messages.push(message.content),
-		sendUserMessage: (text: string) => messages.push(text),
+		sendMessage(message: { content: string }, options?: { triggerTurn?: boolean }) {
+			messages.push(message.content);
+			wakes.push(options?.triggerTurn === true);
+		},
 		appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
 	} as any);
 	let widget: ((tui: unknown, theme: unknown) => { render(width: number): string[] }) | undefined;
@@ -61,6 +65,7 @@ function load(
 		execute,
 		handlers,
 		messages,
+		wakes,
 		call,
 		callText,
 		script,
@@ -189,7 +194,7 @@ test("a busy parent gets reports at the end of its step, which continues the tur
 
 test("reports in a step's entries that pi didn't commit are offered again", async () => {
 	const entries: any[] = [];
-	const { call, handlers, messages, setIdle } = load(0, {}, entries);
+	const { call, handlers, wakes, messages, setIdle } = load(0, {}, entries);
 	await call("subagent_start", { prompt: "hello", description: "d" });
 	await new Promise((resolve) => setTimeout(resolve, 300));
 	assert.ok(handlers.turn_end({ outcome: "completed", entries: [] })); // Another extension drops it.
@@ -199,29 +204,28 @@ test("reports in a step's entries that pi didn't commit are offered again", asyn
 	setIdle(true);
 	handlers.agent_settled({ aborted: false }); // Dropped again: delivered with a wake.
 	assert.match(messages[0], /\nhello\n/);
-	assert.equal(messages.length, 2);
+	assert.deepEqual(wakes, [true]);
 });
 
-test("a report that settles after the parent's last step wakes it once idle", async () => {
-	const { call, handlers, messages, setIdle } = load(0);
+test("a report that settles after the parent's last step starts its turn once idle", async () => {
+	const { call, handlers, messages, wakes, setIdle } = load(0);
 	await call("subagent_start", { prompt: "hello", description: "d" });
 	await new Promise((resolve) => setTimeout(resolve, 300));
 	assert.deepEqual(messages, []);
 	setIdle(true);
 	handlers.agent_settled({ aborted: false });
 	await new Promise((resolve) => setTimeout(resolve, 50));
-	assert.equal(messages.length, 2);
+	assert.deepEqual(wakes, [true]); // The notification itself, not a prompt the user didn't type.
 	assert.match(messages[0], /^<subagent_notification>\n.*completed[\s\S]*\nhello\n<\/subagent_notification>$/);
-	assert.equal(messages[1], "Subagent reports arrived above. Continue the task they belong to, or report to the user.");
 });
 
 test("after Esc, reports join the conversation without waking the parent", async () => {
-	const { call, handlers, messages, setIdle } = load(0);
+	const { call, handlers, messages, wakes, setIdle } = load(0);
 	await call("subagent_start", { prompt: "hello", description: "d" });
 	await new Promise((resolve) => setTimeout(resolve, 300));
 	setIdle(true);
 	handlers.agent_settled({ aborted: true });
-	assert.equal(messages.length, 1);
+	assert.deepEqual(wakes, [false]);
 	assert.match(messages[0], /^<subagent_notification>/);
 });
 
@@ -234,7 +238,6 @@ test("a notification names the subagents still running", async () => {
 	setIdle(true);
 	handlers.agent_settled({ aborted: false });
 	assert.match(messages[0], new RegExp(`\n---\n\nStill running: ${slow}\\.\n</subagent_notification>$`));
-	assert.equal(messages[1], "Subagent reports arrived above. Continue the task they belong to, or report to the user.");
 	await call("subagent_stop", { id: slow });
 });
 
@@ -277,7 +280,7 @@ test("a reopened session reports runs it never heard from, once, without waking 
 	await first.handlers.session_shutdown();
 
 	const second = load(0, {}, entries);
-	assert.equal(second.messages.length, 1); // No wake.
+	assert.deepEqual(second.wakes, [false]);
 	assert.equal(fs.readFileSync(briefFile(second.messages[0], done), "utf8"), "finished");
 	assert.match(second.messages[0], new RegExp(`${cut} \\(d\\) stopped\\n\\n\\(Stopped when the parent session ended`));
 	await second.call("subagent_message", { id: cut, message: "go on" });
@@ -363,13 +366,13 @@ test("a message that arrives as a run finishes resumes it without losing the fir
 });
 
 test("reports held back by /compact arrive once it's done", async () => {
-	const { call, handlers, messages, setIdle } = load(0);
+	const { call, handlers, wakes, setIdle } = load(0);
 	await call("subagent_start", { prompt: "hello", description: "d" });
 	await new Promise((resolve) => setTimeout(resolve, 300));
 	handlers.session_compact();
 	setIdle(true); // pi is idle only after its session_compact handlers return.
 	await new Promise((resolve) => setTimeout(resolve, 50));
-	assert.equal(messages.length, 2);
+	assert.deepEqual(wakes, [true]);
 });
 
 test("a start that fails leaves no run behind", async () => {

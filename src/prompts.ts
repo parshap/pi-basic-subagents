@@ -76,9 +76,6 @@ export function notification(reports: Report[], running: string[]): string {
 	return `<subagent_notification>\n${parts.join("\n\n---\n\n")}\n</subagent_notification>`;
 }
 
-/** The prompt that wakes an idle parent for reports. */
-export const WAKE_PROMPT = "Subagent reports arrived above. Continue the task they belong to, or report to the user.";
-
 /** Appended to a truncated result; `file` holds the full report, when it could be written. */
 export function truncationNote(shown: number, total: number, file: string | undefined): string {
 	const rest = file ? `in ${file}` : "the last message in the transcript";

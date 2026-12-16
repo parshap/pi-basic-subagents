@@ -23,9 +23,9 @@ Why do GPT models, and not Claude, route around our report delivery, how do Code
 
 ## What we did with it
 
-- Queued reports join the parent at the end of each completed step, through pi's `turn_end` boundary, which follows the step's tool calls. A step that ended the turn continues it for one request rather than waking it later. Aborted and failed steps leave them queued. The idle wake stays, as in Claude Code.
+- Queued reports join the parent at the end of each completed step, through pi's `turn_end` boundary, which follows the step's tool calls. A step that ended the turn continues it for one request rather than waking it later. Aborted and failed steps leave them queued. An idle parent is still woken, as in Claude Code, by the notification itself: pi 1.2 runs `before_agent_start` for a run a custom message starts, which retires the user-message wake prompt.
 - One wording for every report, in every result that launches or resumes a run: it arrives on its own, between steps or as a new turn, so don't sleep or poll; if waiting is all that's left, end the turn. No model-specific behavior.
-- "Still running" moved from the wake prompt into the notification, so mid-turn deliveries name the rest of a batch too, and the wake prompt is fixed.
+- "Still running" moved from the wake prompt into the notification, so mid-turn deliveries name the rest of a batch too.
 - Not adopted: Codex's preemption of a streaming step (pi's boundary is the end of the step), and Codex's default of not waking an idle parent.
 - pi's `sendMessage` steer was considered and rejected: a steer queued after the loop's last poll is cleared at run end, and the outbox would already have marked it delivered. The `turn_end` boundary commits the message with the step instead.
 
