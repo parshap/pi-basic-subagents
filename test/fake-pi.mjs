@@ -1,5 +1,5 @@
 // Stand-in for `pi --mode rpc` in lifecycle tests: each run replies with its prompt and steers joined by "+".
-// A run takes FAKE_RUN_MS, or a minute when its prompt starts with "slow".
+// A run takes FAKE_RUN_MS, or a minute when its prompt starts with "slow". The prompt "role" replies with its role prompt.
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -59,7 +59,7 @@ process.stdin.on("data", (chunk) => {
 		else if (cmd.type === "get_state") respond({ sessionFile });
 		else if (cmd.type === "prompt" && env.FAKE_PROMPT_HANGS) continue;
 		else if (cmd.type === "prompt") {
-			messages.push(cmd.message);
+			messages.push(cmd.message === "role" ? arg("--append-system-prompt") : cmd.message);
 			if (timer) respond({ disposition: "queued" });
 			else {
 				const ms = cmd.message.startsWith("slow") ? 60_000 : Number(env.FAKE_RUN_MS ?? 100);

@@ -128,6 +128,16 @@ test("scripts call the model's tools and get structured results; only waiting to
 	await script("subagent_stop", { id });
 });
 
+test("only a subagent at maxDepth is told it can't delegate", async () => {
+	const role = async (depth: number) => {
+		const { script } = load(depth, { basicSubagents: { maxDepth: 2 } });
+		return (await script("subagent_start_and_wait", { prompt: "role", description: "d" })).result;
+	};
+	assert.match(await role(0), /^You are a subagent\./);
+	assert.doesNotMatch(await role(0), /can't delegate/);
+	assert.match(await role(1), /can't delegate/);
+});
+
 test("a script's start_and_wait resolves with the report, which isn't also sent as a message", async () => {
 	const { script, handlers, messages, setIdle } = load(0);
 	const r = await script("subagent_start_and_wait", { prompt: "hello", description: "d" });

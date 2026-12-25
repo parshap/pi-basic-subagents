@@ -85,9 +85,14 @@ export function truncationNote(shown: number, total: number, file: string | unde
 /** A report reduced to where to read it, for the ones a reopened session missed, which could be many. */
 export const briefReport = (file: string, lines: number) => `Report: ${file} (${lines} line${lines === 1 ? "" : "s"})`;
 
-/** Appended to every subagent's system prompt. */
-export const ROLE_PROMPT = `You are a subagent. Your first message is a task from another agent.
+const ROLE_PROMPT = `You are a subagent. Your first message is a task from another agent.
 
 Complete the task. Then, respond with a concise report covering what was done and any key findings and evidence. Others may be working in this directory; don't undo changes you didn't make.
 
 You can't ask questions mid-task. If you need input and a reasonable guess exists: make it, note the assumption, keep working. When truly stuck, stop and report what's needed.`;
+
+/** Appended to every subagent's system prompt. One without the subagent tools would otherwise improvise its own. */
+export const rolePrompt = (canDelegate: boolean) =>
+	canDelegate
+		? ROLE_PROMPT
+		: `${ROLE_PROMPT}\n\nYou can't delegate. Do the work yourself; don't start other agents through a shell or other tools.`;

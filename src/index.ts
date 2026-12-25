@@ -19,8 +19,8 @@ import {
 	formatReport,
 	INTERRUPTED,
 	notification,
-	ROLE_PROMPT,
 	results,
+	rolePrompt,
 	STOPPED,
 	truncationNote,
 } from "./prompts.ts";
@@ -214,7 +214,7 @@ export default function basicSubagents(pi: ExtensionAPI) {
 			...(record.model ? ["--model", record.model] : []),
 			trusted ? "--approve" : "--no-approve",
 			"--append-system-prompt",
-			ROLE_PROMPT,
+			rolePrompt(depth + 1 < config.maxDepth),
 		];
 	}
 
