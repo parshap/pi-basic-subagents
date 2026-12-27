@@ -385,6 +385,43 @@ test("reports held back by /compact arrive once it's done", async () => {
 	assert.deepEqual(wakes, [true]);
 });
 
+test("after a compaction, the model is reminded once of what's running, without continuing the turn", async () => {
+	const { call, handlers, messages } = load(0);
+	handlers.session_compact(); // Nothing running yet, so nothing to remind of.
+	const { id } = await call("subagent_start", { prompt: "slow", description: "d" });
+	const step = () => handlers.turn_end({ outcome: "completed", entries: [], continue: false });
+	assert.equal(step(), undefined);
+	assert.equal(handlers.before_agent_start(), undefined);
+	const reminder = `<subagent_notification>\nStill running: ${id} (d). Each report arrives on its own, between your steps or as a new turn. Don't sleep or poll for it; if waiting is all that's left, end your turn.\n</subagent_notification>`;
+
+	handlers.session_compact(); // Between steps.
+	const { entries, continue: more } = step();
+	assert.deepEqual([entries.length, entries[0].content, entries[0].display, more], [1, reminder, false, false]);
+	assert.equal(step(), undefined);
+
+	handlers.session_compact(); // While idle, or before a prompt.
+	assert.equal(handlers.before_agent_start().message.content, reminder);
+	assert.equal(handlers.before_agent_start(), undefined);
+
+	handlers.session_compact(); // Nothing left running by the next step.
+	await call("subagent_stop", { id });
+	assert.equal(step(), undefined);
+	assert.deepEqual(messages, []);
+});
+
+test("reports due after a compaction carry the reminder", async () => {
+	const { call, handlers } = load(0);
+	const { id: slow } = await call("subagent_start", { prompt: "slow", description: "d" });
+	await call("subagent_start", { prompt: "hello", description: "d" });
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	handlers.session_compact();
+	const step = handlers.turn_end({ outcome: "completed", entries: [], continue: false });
+	assert.match(step.entries[0].content, new RegExp(`\nhello\n\n---\n\nStill running: ${slow} \\(d\\)\\. Each report`));
+	assert.deepEqual([step.entries[0].display, step.continue], [true, true]);
+	assert.equal(handlers.before_agent_start(), undefined);
+	await call("subagent_stop", { id: slow });
+});
+
 test("a start that fails leaves no run behind", async () => {
 	const entries: any[] = [];
 	const { call, drawWidget } = load(0, {}, entries);

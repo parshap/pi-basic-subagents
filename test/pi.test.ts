@@ -4,18 +4,17 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 
 const root = path.resolve(import.meta.dirname, "..");
 const piPackage = path.join(root, "node_modules/@earendil-works/pi-coding-agent");
 const piCli = path.join(piPackage, JSON.parse(fs.readFileSync(path.join(piPackage, "package.json"), "utf8")).bin.pi);
 
-test("a real pi gets reports from real pi children: awaited in a script, by wake, and between steps", {
-	timeout: 120_000,
-}, async () => {
+/** Prompt a real parent pi with the scripted model, and resolve to its final text once it settles having "seen" its reports. */
+async function runParent(t: TestContext, prompt: string, settings: object): Promise<string> {
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-basic-subagents-"));
 	fs.mkdirSync(path.join(tmp, "agent"));
-	fs.writeFileSync(path.join(tmp, "agent/settings.json"), JSON.stringify({ defaultTools: ["+codemode"] }));
+	fs.writeFileSync(path.join(tmp, "agent/settings.json"), JSON.stringify(settings));
 	const args = [
 		...["--mode", "rpc", "--session-dir", path.join(tmp, "sessions")],
 		...["-e", path.join(root, "src/index.ts"), "-e", path.join(root, "test/faux-provider.ts")],
@@ -29,6 +28,12 @@ test("a real pi gets reports from real pi children: awaited in a script, by wake
 		PI_SKIP_VERSION_CHECK: "1",
 	};
 	const pi = spawn(process.execPath, [piCli, ...args], { cwd: tmp, env, stdio: ["pipe", "pipe", "pipe"] });
+	// Not a finally: a test that times out never gets there.
+	t.after(() => {
+		pi.stdin.end();
+		pi.kill();
+		fs.rmSync(tmp, { recursive: true, force: true });
+	});
 	let stderr = "";
 	pi.stderr.on("data", (chunk) => (stderr += chunk));
 
@@ -51,17 +56,23 @@ test("a real pi gets reports from real pi children: awaited in a script, by wake
 		pi.once("close", (code) => reject(new Error(`pi exited (${code}):\n${stderr}`)));
 	});
 
-	try {
-		pi.stdin.write(`${JSON.stringify({ id: "1", type: "prompt", message: "go" })}\n`);
-		await settled;
-		const final = assistantTexts.at(-1) ?? "";
-		assert.match(
-			final,
-			/^parent saw: Script completed[\s\S]*\npong: scripted stopped \| <subagent_notification>[\s\S]*completed[\s\S]*pong: direct[\s\S]* \| after toolResult: <subagent_notification>[\s\S]*pong: mid-turn/,
-		);
-	} finally {
-		pi.stdin.end();
-		pi.kill();
-		fs.rmSync(tmp, { recursive: true, force: true });
-	}
+	pi.stdin.write(`${JSON.stringify({ id: "1", type: "prompt", message: prompt })}\n`);
+	await settled;
+	return assistantTexts.at(-1) ?? "";
+}
+
+test("a real pi gets reports from real pi children: awaited in a script, by wake, and between steps", {
+	timeout: 120_000,
+}, async (t) => {
+	assert.match(
+		await runParent(t, "go", { defaultTools: ["+codemode"] }),
+		/^parent saw: Script completed[\s\S]*\npong: scripted stopped \| <subagent_notification>[\s\S]*completed[\s\S]*pong: direct[\s\S]* \| after toolResult: <subagent_notification>[\s\S]*pong: mid-turn/,
+	);
+});
+
+test("a real pi that compacts mid-turn is reminded of its running subagent", { timeout: 60_000 }, async (t) => {
+	assert.match(
+		await runParent(t, "compact mid-turn", { compaction: { reserveTokens: 1_000_000, keepRecentTokens: 1 } }),
+		/^parent saw: <subagent_notification>\nStill running: sa-\w+ \(echo\)\. Each report arrives/,
+	);
 });

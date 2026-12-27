@@ -16,6 +16,12 @@ const text = (content: unknown): string =>
 			? content.map((c) => (c.type === "text" ? c.text : "")).join("")
 			: "";
 
+const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+	fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+
+/** In the prompt, and in the summary that replaces it: start a busy subagent, then work until reminded of it. */
+const COMPACT = "compact mid-turn";
+
 /**
  * The parent awaits a subagent in a codemode script, which also starts and stops one in the background,
  * then starts another directly and ends its turn. Once it has that report, it starts a third and keeps
@@ -25,13 +31,18 @@ function respond(context: TranscriptContext): AssistantMessage {
 	const messages = context.messages as { role: string; content: unknown }[];
 	if (getCurrentSystemPrompt(context.messages).includes("You are a subagent")) {
 		const brief = text(messages.find((m) => m.role === "user")?.content);
+		if (brief === "busy" && messages.at(-1)?.role === "user") return call("bash", { command: "sleep 60" });
 		return fauxAssistantMessage(`pong: ${brief}`);
 	}
 	const results = messages.filter((m) => m.role === "toolResult");
 	const notes = messages.filter((m) => text(m.content).startsWith("<subagent_notification>"));
 	const start = { description: "echo" };
-	const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
-		fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+	if (text(messages.find((m) => m.role === "user")?.content).includes(COMPACT)) {
+		if (notes.length > 0) return fauxAssistantMessage(`parent saw: ${text(notes[0].content)}`);
+		if (results.length === 0) return call("subagent_start", { ...start, prompt: "busy" });
+		if (results.length > 20) return fauxAssistantMessage("parent saw: no reminder");
+		return call("bash", { command: "echo working" });
+	}
 	if (results.length === 0) {
 		const code = [
 			`const r = await tools.subagent_start_and_wait(${JSON.stringify({ ...start, prompt: "scripted" })});`,
@@ -58,4 +69,15 @@ export default function (pi: ExtensionAPI) {
 	const faux = fauxProvider({ provider: "faux", models: [{ id: "faux-1" }] });
 	faux.setResponses(Array(100).fill(respond));
 	pi.registerProvider(faux.provider);
+
+	// The test's settings put every context over the threshold. Compact once, keeping only the last step, as
+	// server-side compaction does: here, the step after the launch.
+	let compacted = false;
+	pi.on("session_before_compact", ({ branchEntries, preparation }) => {
+		const steps = branchEntries.filter((e) => e.type === "message" && e.message.role === "assistant");
+		if (compacted || steps.length < 2) return { cancel: true };
+		compacted = true;
+		const { tokensBefore } = preparation;
+		return { compaction: { summary: COMPACT, firstKeptEntryId: steps.at(-1)!.id, tokensBefore } };
+	});
 }

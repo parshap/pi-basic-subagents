@@ -130,13 +130,21 @@ export default function basicSubagents(pi: ExtensionAPI) {
 		for (const data of deliveryRecords(reports)) pi.appendEntry(ENTRY, data);
 	}
 
+	/** The context was compacted with subagents running, and the model hasn't been told since what's running. */
+	let compacted = false;
+
+	/** With no reports, only a reminder of what's running, which the widget already shows the user. */
 	function reportMessage(reports: Report[]) {
 		const content = notification(
 			reports,
-			running().map((r) => r.id),
+			running().map((r) => r.view()),
+			compacted,
 		);
-		return { customType: "subagent-report", content, display: true, details: { reports } };
+		compacted = false;
+		return { customType: "subagent-report", content, display: reports.length > 0, details: { reports } };
 	}
+
+	const reminderDue = () => compacted && running().length > 0;
 
 	/** Empty the outbox into one custom message. */
 	function takeReports() {
@@ -148,14 +156,14 @@ export default function basicSubagents(pi: ExtensionAPI) {
 	/** Reports last proposed at a boundary, which another extension can drop before pi commits it. */
 	let proposed: Report[] = [];
 
-	/** Empty the outbox into a boundary's entries, recording delivery in the same commit. */
+	/** Empty the outbox into a boundary's entries, recording delivery in the same commit. A lone reminder doesn't continue the turn. */
 	function proposeReports(event: BoundaryState) {
 		reclaim();
-		if (outbox.length === 0) return;
+		if (outbox.length === 0 && !reminderDue()) return;
 		proposed = outbox.splice(0);
 		const records = deliveryRecords(proposed).map((data) => ({ type: "custom" as const, customType: ENTRY, data }));
 		const message = { type: "custom_message" as const, ...reportMessage(proposed) };
-		return { entries: [...event.entries, message, ...records], continue: true };
+		return { entries: [...event.entries, message, ...records], continue: event.continue || proposed.length > 0 };
 	}
 
 	/** Requeue proposed reports whose delivery pi didn't commit. Every boundary report has a key. */
@@ -273,6 +281,8 @@ export default function basicSubagents(pi: ExtensionAPI) {
 	// After a final answer, continuing beats a wake: no prompt the user didn't type. A failed step leaves them queued.
 	pi.on("turn_end", (event) => (event.outcome === "completed" ? proposeReports(event) : undefined));
 	pi.on("turn_start", reclaim);
+	// Runs after any compaction the prompt itself triggers.
+	pi.on("before_agent_start", () => (reminderDue() ? { message: reportMessage([]) } : undefined));
 
 	pi.on("agent_settled", (event) => {
 		reclaim();
@@ -284,7 +294,10 @@ export default function basicSubagents(pi: ExtensionAPI) {
 	});
 	// Compaction and /tree summaries hold reports back; pi is idle again only after these events.
 	const deliverSoon = () => void setTimeout(deliver);
-	pi.on("session_compact", deliverSoon);
+	pi.on("session_compact", () => {
+		compacted = running().length > 0;
+		deliverSoon();
+	});
 	pi.on("session_compact_failed", deliverSoon);
 	pi.on("session_tree", deliverSoon);
 

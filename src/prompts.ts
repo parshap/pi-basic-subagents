@@ -2,7 +2,7 @@
 // Run failure reasons, which are diagnostics, stay in run.ts.
 
 import type { Report } from "./render.ts";
-import type { Status } from "./run.ts";
+import type { RunView, Status } from "./run.ts";
 
 /** How every report reaches the model, said wherever it decides what's next. */
 const ARRIVES = "on its own, between your steps or as a new turn";
@@ -69,10 +69,14 @@ export function formatReport(r: Report): string {
 	return r.status === "failed" ? `${text}\n\nsubagent_message resumes it.` : text;
 }
 
-export function notification(reports: Report[], running: string[]): string {
+/** `compacted`: the context was compacted, so the model may have lost what it launched and how reports arrive. */
+export function notification(reports: Report[], running: RunView[], compacted: boolean): string {
 	const parts = reports.map(formatReport);
 	// Said outright: only some of a batch's reports is when a model reaches for a wait.
-	if (running.length) parts.push(`Still running: ${running.join(", ")}.`);
+	if (running.length) {
+		const names = running.map((r) => (compacted ? `${r.id} (${r.description})` : r.id)).join(", ");
+		parts.push(`Still running: ${names}.${compacted ? ` Each report arrives ${ARRIVES}. ${NO_WAIT}` : ""}`);
+	}
 	return `<subagent_notification>\n${parts.join("\n\n---\n\n")}\n</subagent_notification>`;
 }
 
