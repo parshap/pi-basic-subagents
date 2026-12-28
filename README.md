@@ -60,6 +60,7 @@ Optional. Set any of these under `basicSubagents` in `~/.pi/agent/settings.json`
 |---|---|---|
 | `maxConcurrent` | `20` | How many subagents can run at once per session. |
 | `maxDepth` | `1` | How many layers of subagents are allowed below your session. At `1`, subagents can't start their own. |
+| `allowedModels` | unrestricted | Allow only these exact `provider/id` model identifiers for subagents, e.g. `["openai/gpt-6.1-terra"]`. Thinking levels can still be selected. Applies to the inherited default and resumed runs too; `[]` allows none. |
 
 ## Compared to other subagent packages
 

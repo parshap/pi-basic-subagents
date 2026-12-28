@@ -381,10 +381,17 @@ export default function basicSubagents(pi: ExtensionAPI) {
 		runs.clear();
 	});
 
+	function checkModel(model: string | undefined) {
+		if (!config.allowedModels) return;
+		const id = model?.split(":")[0];
+		if (!id || !config.allowedModels.includes(id)) throw new Error(errors.modelNotAllowed(config.allowedModels));
+	}
+
 	/** Launch a new subagent; resolves once its child is running, with the launch to wait on. */
 	async function startRun(params: Static<typeof startParams>, signal: AbortSignal | undefined, ctx: ExtensionContext) {
 		checkCapacity();
 		const model = params.model ?? (ctx.model && `${ctx.model.provider}/${ctx.model.id}:${pi.getThinkingLevel()}`);
+		checkModel(model);
 		let id: string;
 		do id = `sa-${Math.random().toString(16).slice(2, 6)}`;
 		while (runs.has(id));
@@ -421,6 +428,7 @@ export default function basicSubagents(pi: ExtensionAPI) {
 		let resumed = false;
 		const sending = run.send(message, () => {
 			checkCapacity();
+			checkModel(run.opts.model);
 			resumed = true;
 			pi.appendEntry(ENTRY, { id: run.id, status: "running" });
 		});
@@ -437,11 +445,21 @@ export default function basicSubagents(pi: ExtensionAPI) {
 	// The model's tools return at once, so it never blocks, and scripts can call them too; only scripts get tools
 	// that wait, as Claude Code has Agent for the model and agent() for workflow scripts.
 	function registerTools() {
+		const parameters = config.allowedModels
+			? Type.Object({
+					...startParams.properties,
+					model: Type.Optional(
+						Type.String({
+							description: `${descriptions.model} Allowed: ${config.allowedModels.join(", ") || "none"}.`,
+						}),
+					),
+				})
+			: startParams;
 		pi.registerTool({
 			name: "subagent_start",
 			label: "Subagent",
 			description: descriptions.start(config.maxConcurrent),
-			parameters: startParams,
+			parameters,
 			outputSchema: Type.Object({ id: Type.String() }),
 			async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 				const { run } = await startRun(params, signal, ctx);
@@ -459,7 +477,7 @@ export default function basicSubagents(pi: ExtensionAPI) {
 			label: "Subagent start and wait",
 			description: descriptions.startAndWait,
 			exposure: "codemode",
-			parameters: startParams,
+			parameters,
 			outputSchema: reportSchema,
 			async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 				const { run, done } = await startRun(params, signal, ctx);
