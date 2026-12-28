@@ -99,6 +99,23 @@ test("starting beyond maxConcurrent fails", async () => {
 	await call("subagent_stop", { id: other.id });
 });
 
+test("allowedModels restricts starts and resumes, but not stopping", async () => {
+	const entries: unknown[] = [];
+	const original = load(0, {}, entries);
+	const { id } = await original.call("subagent_start", { prompt: "slow", description: "d", model: "openai/old:high" });
+	await original.call("subagent_stop", { id });
+	const { call, script, definitions } = load(0, { basicSubagents: { allowedModels: ["openai/new"] } }, entries);
+	assert.match(definitions.get("subagent_start").parameters.properties.model.description, /openai\/new/);
+	await assert.rejects(call("subagent_start", { prompt: "x", description: "d" }), /Model not allowed/);
+	await assert.rejects(
+		script("subagent_start_and_wait", { prompt: "x", description: "d", model: "openai/old" }),
+		/Model not allowed/,
+	);
+	await assert.rejects(call("subagent_message", { id, message: "resume" }), /Model not allowed/);
+	const allowed = await call("subagent_start", { prompt: "slow", description: "d", model: "openai/new:high" });
+	await call("subagent_stop", { id: allowed.id });
+});
+
 test("a direct start returns at once, telling the model not to wait", async () => {
 	const { callText } = load(0);
 	const start = { prompt: "slow", description: "d" };

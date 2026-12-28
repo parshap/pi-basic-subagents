@@ -7,10 +7,12 @@ export interface Config {
 	maxConcurrent: number;
 	/** Subagent layers allowed below the main session. */
 	maxDepth: number;
+	/** Allowed provider/model IDs for subagents; omitted means unrestricted. */
+	allowedModels?: string[];
 }
 
 export const DEFAULTS: Config = { maxConcurrent: 20, maxDepth: 1 };
-const MIN: Config = { maxConcurrent: 1, maxDepth: 0 };
+const MIN = { maxConcurrent: 1, maxDepth: 0 };
 
 /** The `basicSubagents` key of pi's settings (global and trusted project, already merged by pi). */
 export function resolveConfig(settings: unknown): { config: Config; warnings: string[] } {
@@ -21,11 +23,17 @@ export function resolveConfig(settings: unknown): { config: Config; warnings: st
 	if (typeof section !== "object" || section === null) {
 		return { config, warnings: ["basicSubagents must be an object; ignoring it"] };
 	}
-	for (const key of Object.keys(DEFAULTS) as (keyof Config)[]) {
+	for (const key of Object.keys(MIN) as (keyof typeof MIN)[]) {
 		const value = (section as Record<string, unknown>)[key];
 		if (value === undefined) continue;
 		if (Number.isInteger(value) && (value as number) >= MIN[key]) config[key] = value as number;
 		else warnings.push(`basicSubagents.${key} must be an integer >= ${MIN[key]}; ignoring ${JSON.stringify(value)}`);
+	}
+	const allowedModels = (section as Record<string, unknown>).allowedModels;
+	if (allowedModels !== undefined) {
+		if (Array.isArray(allowedModels) && allowedModels.every((model) => typeof model === "string" && model.length > 0)) {
+			config.allowedModels = allowedModels;
+		} else warnings.push("basicSubagents.allowedModels must be an array of model identifiers; ignoring it");
 	}
 	return { config, warnings };
 }

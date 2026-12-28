@@ -19,6 +19,18 @@ test("invalid values are ignored with a warning", () => {
 	assert.equal(resolveConfig({ basicSubagents: "nope" }).warnings.length, 1);
 });
 
+test("model allowlist is optional and invalid values are ignored", () => {
+	assert.deepEqual(resolveConfig({ basicSubagents: { allowedModels: ["openai/gpt-6-luna"] } }).config.allowedModels, [
+		"openai/gpt-6-luna",
+	]);
+	assert.deepEqual(resolveConfig({ basicSubagents: { allowedModels: [] } }).config.allowedModels, []);
+	for (const value of ["openai/gpt-6-luna", [1], [""]]) {
+		const { config, warnings } = resolveConfig({ basicSubagents: { allowedModels: value } });
+		assert.equal(config.allowedModels, undefined);
+		assert.equal(warnings.length, 1);
+	}
+});
+
 test("maxDepth 0 is allowed", () => {
 	assert.equal(resolveConfig({ basicSubagents: { maxDepth: 0 } }).config.maxDepth, 0);
 });

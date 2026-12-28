@@ -47,6 +47,7 @@ export const results = {
 };
 
 export const errors = {
+	modelNotAllowed: (models: string[]) => `Model not allowed. Allowed models: ${models.join(", ") || "none"}.`,
 	atCapacity: (max: number) => `${max} subagents are already running. Try again after a report arrives.`,
 	cancelled: (id: string) => `Cancelled; ${id} stopped. subagent_message resumes it.`,
 	unknownId: (id: string) => `Unknown subagent id: ${id}`,
