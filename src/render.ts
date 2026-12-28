@@ -29,7 +29,7 @@ const STATUS: Record<Status, { glyph: string; color: "accent" | "success" | "err
 };
 
 /** The Run line: `<glyph> <id> <description> · <state>`. */
-export function runLine(v: RunView, theme: Theme): string {
+export function runLine(v: RunView, theme: Pick<Theme, "fg" | "bold">): string {
 	const { glyph, color } = STATUS[v.status];
 	const sep = theme.fg("muted", " · ");
 	const reason = v.status === "failed" ? firstLines(safeText(v.error ?? ""), 1)[0]?.trim() : undefined;
@@ -206,6 +206,7 @@ export function renderReportMessage(
 }
 
 const WIDGET_KEY = "basic-subagents";
+const plain = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
 
 /** The Widget (docs/ux.md): live Run lines for running and recently finished subagents, above the editor. */
 export class Widget {
@@ -213,31 +214,52 @@ export class Widget {
 	private tui: TUI | undefined;
 	private ticker: NodeJS.Timeout | undefined;
 	private shown = false;
+	private mode: "tui" | "rpc" | undefined;
+	private published: string[] | undefined;
 	private readonly runs: () => Run[];
 
 	constructor(runs: () => Run[]) {
 		this.runs = runs;
 	}
 
-	open(ui: ExtensionContext["ui"]) {
-		this.ui = ui;
+	open(ctx: Pick<ExtensionContext, "ui" | "mode">) {
+		if (ctx.mode !== "tui" && ctx.mode !== "rpc") return;
+		this.ui = ctx.ui;
+		this.mode = ctx.mode;
 		this.refresh();
 	}
 
 	close() {
-		this.ui?.setWidget(WIDGET_KEY, undefined);
+		this.hide();
 		this.ui = undefined;
-		this.refresh();
+		this.mode = undefined;
 	}
 
-	/** Show or hide it as its runs change; while it shows, it redraws every second. */
+	private stopTicker() {
+		clearInterval(this.ticker);
+		this.ticker = undefined;
+	}
+
+	private hide() {
+		this.stopTicker();
+		if (this.shown || this.published) this.ui?.setWidget(WIDGET_KEY, undefined);
+		this.shown = false;
+		this.published = undefined;
+		this.tui = undefined;
+	}
+
+	/** Show, refresh, or clear the widget as runs change. */
 	refresh = () => {
-		if (!this.ui || this.runs().length === 0) {
-			clearInterval(this.ticker);
-			this.ticker = undefined;
-			if (this.shown) this.ui?.setWidget(WIDGET_KEY, undefined);
-			this.shown = false;
-			this.tui = undefined;
+		if (!this.ui) return;
+		const runs = this.runs();
+		if (runs.length === 0) return this.hide();
+		if (this.mode === "rpc") {
+			if (runs.some((run) => run.status === "running")) this.ticker ??= setInterval(this.refresh, 1000).unref();
+			else this.stopTicker();
+			const next = widgetLines(runs, plain, false);
+			if (this.published?.length === next.length && next.every((line, i) => line === this.published?.[i])) return;
+			this.published = next;
+			this.ui.setWidget(WIDGET_KEY, next);
 			return;
 		}
 		this.ticker ??= setInterval(() => this.tui?.requestRender(), 1000).unref();
@@ -259,8 +281,9 @@ const WIDGET_MAX = 5;
  * The widget's lines: past WIDGET_MAX, 4 rows in start order, preferring running subagents over finished
  * ones, then a count of the rest by status.
  */
-export function widgetLines(runs: Run[], theme: Theme): string[] {
-	if (runs.length <= WIDGET_MAX) return runs.map((r) => widgetLine(r, theme));
+export function widgetLines(runs: Run[], theme: Pick<Theme, "fg" | "bold">, showArgs = true): string[] {
+	const row = (run: Run) => widgetLine(run, theme, showArgs);
+	if (runs.length <= WIDGET_MAX) return runs.map(row);
 	const live = runs.filter((r) => r.status === "running");
 	const picked = new Set([...live, ...runs.filter((r) => !live.includes(r))].slice(0, WIDGET_MAX - 1));
 	const rest = runs.filter((r) => !picked.has(r));
@@ -271,7 +294,7 @@ export function widgetLines(runs: Run[], theme: Theme): string[] {
 		return n ? [`${theme.fg(STATUS[s].color, STATUS[s].glyph)} ${theme.fg("muted", `${n} ${s}`)}`] : [];
 	});
 	return [
-		...runs.filter((r) => picked.has(r)).map((r) => widgetLine(r, theme)),
+		...runs.filter((r) => picked.has(r)).map(row),
 		[theme.fg("muted", `+${rest.length} more`), ...counts].join(sep),
 	];
 }
@@ -280,12 +303,16 @@ const ARGS_MAX = 50;
 const SLOW_TOOL_MS = 5000;
 
 /** A widget Run line: the current tool, its time once slow, and its arguments. */
-export function widgetLine(r: Run, theme: Theme): string {
+export function widgetLine(r: Run, theme: Pick<Theme, "fg" | "bold">, showArgs = true): string {
 	const view = r.view();
 	const tool = view.status === "running" ? r.currentTool : undefined;
 	if (!tool) return runLine({ ...view, state: "thinking" }, theme);
 	const ms = (tool.endedAt ?? Date.now()) - tool.startedAt;
-	const state = [tool.name, ms >= SLOW_TOOL_MS ? elapsed(ms) : "", argsText(tool.args, ARGS_MAX)];
+	const state = [
+		oneLine(tool.name),
+		ms >= SLOW_TOOL_MS ? elapsed(ms) : "",
+		showArgs ? argsText(tool.args, ARGS_MAX) : "",
+	];
 	return runLine({ ...view, state: state.filter(Boolean).join(" ") }, theme);
 }
 
