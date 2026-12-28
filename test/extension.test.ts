@@ -44,7 +44,10 @@ function load(
 	const theme = { fg: (_: string, t: string) => t, bold: (t: string) => t };
 	const drawWidget = () => widget?.({ requestRender() {} }, theme).render(200);
 	const sessionManager = { getEntries: () => entries, getSessionId: () => "parent", getSessionFile: () => sessionFile };
-	handlers.session_start({}, { ui, cwd: tmp, isIdle: () => idle, isProjectTrusted: () => true, sessionManager });
+	handlers.session_start(
+		{},
+		{ mode: "tui", ui, cwd: tmp, isIdle: () => idle, isProjectTrusted: () => true, sessionManager },
+	);
 	delete process.env.PI_BASIC_SUBAGENTS_DEPTH;
 	const ctx = { cwd: tmp, isProjectTrusted: () => true, sessionManager };
 	const execute = (name: string, params: unknown, id = "call", signal?: AbortSignal) =>

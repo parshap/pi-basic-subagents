@@ -313,7 +313,7 @@ export default function basicSubagents(pi: ExtensionAPI) {
 
 	pi.on("session_start", (_event, ctx) => {
 		session = ctx;
-		widget.open(ctx.ui);
+		widget.open(ctx);
 		// Global and trusted project settings, merged by pi.
 		const resolved = resolveConfig(pi.getSettings());
 		config = resolved.config;

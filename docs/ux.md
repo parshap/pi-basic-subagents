@@ -8,7 +8,7 @@ What pi-basic-subagents draws, and the rules every surface follows: its design l
 - **Color means status.** Only a subagent's status is colored. Everything else is plain text, muted, or dim.
 - **Shared Run line.** Live status and finished summaries use the same Run line; the widget counts what doesn't fit.
 - **Collapsed is a summary, expanded is everything.** Collapsed views are single lines cut to the width; expanded views show the full input or output. Expansion follows pi's global toggle (Ctrl+O), plus a click where pi provides one.
-- **Content is for the model, details are for rendering.** Renderers draw from structured `details` and tool arguments, never by parsing the text the model reads. That text must stand on its own in print, JSON, and RPC modes, where nothing is rendered.
+- **Content is for the model, details are for rendering.** Renderers draw from structured `details` and tool arguments, never by parsing the text the model reads. That text must stand on its own in print, JSON, and RPC modes, where custom tool and report renderers aren't used.
 - **Theme tokens only.** No literal colors, and no text left in the terminal's default color, so light and dark themes work.
 
 ## Shapes
@@ -46,6 +46,7 @@ Live Run lines for running and recently finished subagents, above the editor, in
 - **A tool running 5s or more shows its time** after its name (`bash 12s`), so a long call doesn't look stuck.
 - **A finished tool stays for 1.5s**, so fast tool and thinking turns don't flicker; `thinking` shows once no tool has run for that long.
 - The tool name is part of the muted state here, not `toolTitle`.
+- **RPC clients** that support Pi's text widgets get the same rows without styling or tool arguments. Changed rows are published on lifecycle changes and refreshed once a second while a subagent runs.
 
 ### Tool block
 

@@ -10,6 +10,7 @@ import {
 	shortModel,
 	startRenderers,
 	stopRenderers,
+	Widget,
 	widgetLine,
 	widgetLines,
 } from "../src/render.ts";
@@ -147,6 +148,32 @@ test("the widget ends with the current tool, its time once slow, and its argumen
 	const nested = JSON.parse(`${"[".repeat(20_000)}"deep"${"]".repeat(20_000)}`);
 	assert.doesNotThrow(() => tool({ nested }));
 	assert.ok(tool({ content: "y".repeat(10_000_000) }).endsWith("yyy…"));
+});
+
+test("the RPC widget publishes changed plain-text rows and clears once", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const updates: unknown[][] = [];
+	let visible = true;
+	let elapsedMs = 0;
+	const active = {
+		status: "running",
+		view: () => ({ ...run, elapsedMs, model: "openai/gpt-6-luna:low", contextTokens: 1200 }),
+		currentTool: { name: "bash", startedAt: Date.now(), args: { command: "not exported" } },
+	};
+	const widget = new Widget(() => (visible ? [active as any] : []));
+	widget.open({ mode: "rpc", ui: { setWidget: (...args: unknown[]) => updates.push(args) } as any });
+	t.after(() => widget.close());
+	widget.refresh();
+	elapsedMs = 1000;
+	t.mock.timers.tick(1000);
+	visible = false;
+	widget.refresh();
+	widget.close();
+	assert.deepEqual(updates, [
+		["basic-subagents", ["● sa-1a2b Audit auth · gpt-6-luna:low · 1.2k ctx · 0s · bash"]],
+		["basic-subagents", ["● sa-1a2b Audit auth · gpt-6-luna:low · 1.2k ctx · 1s · bash"]],
+		["basic-subagents", undefined],
+	]);
 });
 
 test("the widget shows at most 5 lines, preferring running rows, then counts the rest by status", () => {
